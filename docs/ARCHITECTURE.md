@@ -63,7 +63,8 @@ nehra-ai/
 │   ├── supabase/               # browser, server, admin clients & repository
 │   └── types/domain.ts         # Shared TypeScript interfaces
 ├── supabase/migrations/
-│   └── 0001_nehra_init.sql     # Consolidated schema, triggers, RLS, majors seed, admin role, token usage, Storage policies
+│   ├── 0001_nehra_init.sql          # Consolidated schema, triggers, RLS, majors seed, admin role, token usage, pgvector RAG
+│   └── 0002_material_chunks_rag.sql # Additive pgvector migration for existing databases
 ├── design.md                   # Design system source of truth
 └── proxy.ts                    # Next.js 16 session refresh proxy
 ```
@@ -73,7 +74,8 @@ nehra-ai/
 1. **RPS / Pedoman Akademik Prodi**: PDF, image, TXT, MD, or pasted text sent to `POST /api/ingestion/rps`. Uses native PDF vision plus `lib/ai/pdf.ts` text extraction fallback. For multi-semester `Pedoman Akademik Prodi` handbooks (Semesters 1-8 + concentration electives), the user must select and reconfirm their exact semester and courses before saving to `courses`, `materials`, `deadlines`, and `semester_documents`.
 2. **Kalender Akademik**: Visual grid PDF, image, TXT, or pasted text sent to `POST /api/ingestion/calendar`. Extracts all semester terms (e.g., 1st and 2nd semester), UTS/UAS windows, multi-day holiday ranges (`endDate`), academic milestones, and campus recurring notes. Multi-semester calendars require selecting and reconfirming the matching term before saving. Saved holidays automatically block study session scheduling in `lib/domain/scheduler.ts`.
 3. **Course Materials Extraction**: PDF, PPT/PPTX, DOC/DOCX, ODT/ODP, XLSX, RTF, HTML, TXT, MD, CSV, JSON, and images uploaded to `POST /api/ingestion/material` (`lib/ai/document-extract.ts`) using `unpdf` + `JSZip` XML extraction with AI transcription fallback for scanned PDFs/images.
-3. **Jadwal Kuliah (Class Schedule)**: Natural-language statement (typed or dictated via browser Web Speech API when supported) OR uploaded KRS/Siakad screenshot sent to `POST /api/ingestion/schedule`. Gemini normalizes Indonesian/English day names, 24-hour times, rooms, SKS, and checks class overlaps before saving to `class_schedules`.
+4. **Adaptive Hybrid RAG (`feat/hybrid-rag`)**: Automatically routes queries between full in-context (`<18,000` chars for Q&A, `<=24,000` chars for summaries/study session suggestions) and Vector RAG (`gemini-embedding-001` 768-dim + Supabase `pgvector` HNSW + RLS `security invoker` `match_material_chunks` RPC with in-memory cosine and lexical fallback) for larger corpora or when manually overridden in the workbench. The Study Assistant triggers RAG lookup only when messages reference course content.
+5. **Jadwal Kuliah (Class Schedule)**: Natural-language statement (typed or dictated via browser Web Speech API when supported) OR uploaded KRS/Siakad screenshot sent to `POST /api/ingestion/schedule`. Gemini normalizes Indonesian/English day names, 24-hour times, rooms, SKS, and checks class overlaps before saving to `class_schedules`.
 
 ## Midtrans Payment Lifecycle
 

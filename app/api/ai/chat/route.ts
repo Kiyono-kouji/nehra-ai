@@ -21,6 +21,7 @@ const ChatRequestSchema = z.object({
   memories: z.array(z.any()).optional().default([]),
   learnedRules: z.array(z.any()).optional().default([]),
   pastSummary: z.string().optional().default(''),
+  semesterId: z.string().optional(),
 });
 
 export async function POST(request: Request) {
@@ -65,6 +66,8 @@ export async function POST(request: Request) {
       learnedRules: parsed.data.learnedRules as LearnedRule[],
       pastSummary: parsed.data.pastSummary,
       modelId: plan.aiModel,
+      userId: supaUser?.id,
+      semesterId: parsed.data.semesterId,
     });
 
     if (!result.offTopic && supaUser) {

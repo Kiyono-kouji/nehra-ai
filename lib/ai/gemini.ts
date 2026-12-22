@@ -30,6 +30,8 @@ import type {
   MaterialItem,
   MemoryNote,
   ProposedAction,
+  RagRetrievalMeta,
+  RagRetrievalPreference,
   RpsExtractionResult,
   ScheduleExtractionResult,
   SemesterData,
@@ -66,6 +68,7 @@ function extractGeminiMetadataUsage(
   return resolveTokenUsage({ inputTokens: inTok, outputTokens: outTok }, promptText, responseText);
 }
 import { extractPdfTextFromBase64, selectCurriculumRelevantText } from './pdf';
+import { retrieveMaterialContext } from './rag-engine';
 import {
   buildAssistantSystemPrompt,
   buildSemesterContextJson,
@@ -1397,6 +1400,8 @@ export async function runStudyAssistantChat(params: {
   learnedRules: LearnedRule[];
   pastSummary: string;
   modelId: string;
+  userId?: string;
+  semesterId?: string;
 }): Promise<AssistantChatResponse> {
   const { sanitized, flaggedInjection } = sanitizeForAi(params.message, params.aliasId);
   const lower = sanitized.toLowerCase();
@@ -1565,12 +1570,36 @@ export async function runStudyAssistantChat(params: {
     .map((m) => `${m.role === 'user' ? 'Student' : 'Assistant'}: ${sanitizeForAi(m.text, params.aliasId).sanitized}`)
     .join('\n');
 
+  const needsMaterialLookup =
+    params.data.materials.length > 0 &&
+    /\b(materi|bab|slide|modul|jelaskan|ringkas|rumus|konsep|definisi|latihan|explain|summarize|chapter|notes|topic|formula|concept|ujian|uts|uas)\b/i.test(
+      sanitized
+    );
+
+  const ragChunkContext = needsMaterialLookup
+    ? (
+        await retrieveMaterialContext({
+          userId: params.userId,
+          semesterId: params.semesterId,
+          query: sanitized,
+          mode: 'question',
+          materials: params.data.materials,
+          aliasId: params.aliasId,
+          topK: 4,
+          retrievalPreference: 'auto',
+        })
+      ).promptContext
+    : '';
+
   const prompt = [
     `SEMESTER_CONTEXT_JSON:\n${contextJson}`,
+    ragChunkContext ? `RELEVANT_MATERIAL_CHUNKS:\n${ragChunkContext}` : '',
     `RECENT_HISTORY:\n${historyText || '(new chat)'}`,
     `NEW_STUDENT_MESSAGE:\n${sanitized}`,
     'Return strict JSON with keys: reply (string), offTopic (boolean), memoryNote (string or null; null unless student states a new concrete preference, never "none" or "no preferences"), proposedActions (array of {type, course_code, topic, date, start_time, duration_min, location, title, kind, due_date}), feedbackAccepted (boolean optional), feedbackReason (string optional), feedbackCategory (string optional), learnedRule (string optional).',
-  ].join('\n\n');
+  ]
+    .filter(Boolean)
+    .join('\n\n');
 
   const result = await callTextWithFallback({
     prompt,
@@ -1637,17 +1666,24 @@ export async function runMaterialAi(params: {
   locale: Locale;
   modelId: string;
   aliasId: string;
-}): Promise<{ answer: string; mode: 'live' | 'simulator'; modelUsed: string; tokenUsage: TokenUsage }> {
-  const combined = params.materials
-    .map((m) => `[${m.course_code} - ${m.filename}]\n${m.content}`)
-    .join('\n\n')
-    .slice(0, 18000);
-
+  userId?: string;
+  semesterId?: string;
+  courseCode?: string;
+  filename?: string;
+  retrievalPreference?: RagRetrievalPreference;
+}): Promise<{
+  answer: string;
+  mode: 'live' | 'simulator';
+  modelUsed: string;
+  tokenUsage: TokenUsage;
+  ragMeta: RagRetrievalMeta;
+}> {
   if (
     params.mode === 'question' &&
     OFF_TOPIC_RE.test(params.question) &&
     !STUDY_TOPIC_RE.test(params.question)
   ) {
+    const sourceChars = params.materials.reduce((s, m) => s + (m.content?.length || 0), 0);
     return {
       answer:
         params.locale === 'en'
@@ -1656,61 +1692,98 @@ export async function runMaterialAi(params: {
       mode: 'simulator',
       modelUsed: 'Domain Guard',
       tokenUsage: ZERO_TOKENS,
+      ragMeta: {
+        strategy: 'hybrid-rag',
+        executionPath: 'full-context',
+        reason: 'below_threshold',
+        chunksRetrieved: 0,
+        totalChunksScanned: 0,
+        sourceChars,
+        sentChars: 0,
+        citations: [],
+      },
     };
   }
 
+  const retrieval = await retrieveMaterialContext({
+    userId: params.userId,
+    semesterId: params.semesterId,
+    query: sanitizeForAi(params.question, params.aliasId).sanitized,
+    mode: params.mode,
+    materials: params.materials,
+    courseCode: params.courseCode,
+    filename: params.filename,
+    aliasId: params.aliasId,
+    retrievalPreference: params.retrievalPreference,
+  });
+
   const simulate = () => {
-    const first = params.materials[0];
-    if (!first) {
+    const first = retrieval.ragMeta.citations[0];
+    if (!first && !params.materials[0]) {
       return {
         answer: params.locale === 'en' ? 'Upload a course material first.' : 'Unggah materi kuliah terlebih dahulu.',
         mode: 'simulator' as const,
         modelUsed: 'Local Simulator',
         tokenUsage: ZERO_TOKENS,
+        ragMeta: retrieval.ragMeta,
       };
     }
-    const snippet = first.content.split(/\.\s+/).slice(0, 3).join('. ');
+    const label = first ? `${first.filename} [${first.ref}]` : params.materials[0].filename;
+    const excerpt = first
+      ? first.excerpt
+      : params.materials[0].content.split(/\.\s+/).slice(0, 3).join('. ');
     if (params.mode === 'summarize') {
       return {
         answer:
           params.locale === 'en'
-            ? `Summary of **${first.filename}**:\n\n${snippet}.`
-            : `Ringkasan **${first.filename}**:\n\n${snippet}.`,
+            ? `Summary from retrieved chunks (**${label}**):\n\n${excerpt}`
+            : `Ringkasan dari potongan relevan (**${label}**):\n\n${excerpt}`,
         mode: 'simulator' as const,
         modelUsed: 'Local Simulator',
         tokenUsage: ZERO_TOKENS,
+        ragMeta: retrieval.ragMeta,
       };
     }
     if (params.mode === 'generate_sessions') {
+      const code = first?.course_code || params.materials[0].course_code;
       return {
         answer:
           params.locale === 'en'
-            ? `Recommended study plan from **${first.course_code}**:\n1. Review core concepts from ${first.filename} (60 min).\n2. Practice worked problems without notes (60 min).`
-            : `Rekomendasi sesi belajar dari **${first.course_code}**:\n1. Tinjau konsep inti ${first.filename} (60 menit).\n2. Latihan soal mandiri tanpa catatan (60 menit).`,
+            ? `Recommended study plan from **${code}**:\n1. Review retrieved concepts from ${label} (60 min).\n2. Practice worked problems without notes (60 min).`
+            : `Rekomendasi sesi belajar dari **${code}**:\n1. Tinjau konsep relevan dari ${label} (60 menit).\n2. Latihan soal mandiri tanpa catatan (60 menit).`,
         mode: 'simulator' as const,
         modelUsed: 'Local Simulator',
         tokenUsage: ZERO_TOKENS,
+        ragMeta: retrieval.ragMeta,
       };
     }
     return {
       answer:
         params.locale === 'en'
-          ? `Based on **${first.filename}**: ${snippet}.`
-          : `Berdasarkan **${first.filename}**: ${snippet}.`,
+          ? `Based on **${label}**: ${excerpt}`
+          : `Berdasarkan **${label}**: ${excerpt}`,
       mode: 'simulator' as const,
       modelUsed: 'Local Simulator',
       tokenUsage: ZERO_TOKENS,
+      ragMeta: retrieval.ragMeta,
     };
   };
 
+  const citationRule =
+    retrieval.ragMeta.citations.length > 0
+      ? ' Cite the exact source markers like [S1], [S2] inline when referencing retrieved chunks.'
+      : '';
+
   const taskPrompt =
     params.mode === 'summarize'
-      ? 'Summarize the key concepts concisely as bullet points.'
+      ? `Summarize the key concepts concisely as bullet points.${citationRule}`
       : params.mode === 'generate_sessions'
-        ? 'Propose 2 to 3 focused 60-minute study sessions based on these materials.'
-        : `Answer the student question using only the materials: ${sanitizeForAi(params.question, params.aliasId).sanitized}`;
+        ? `Propose 2 to 3 focused 60-minute study sessions based on these chunks.${citationRule}`
+        : `Answer the student question using only the retrieved material chunks: ${sanitizeForAi(params.question, params.aliasId).sanitized}.${citationRule}`;
 
-  const fullPrompt = `MATERIALS:\n${combined}\n\nTASK:\n${taskPrompt}\nLanguage: ${params.locale === 'en' ? 'English' : 'Bahasa Indonesia'}. No em dashes, no emojis.`;
+  const contextHeader =
+    retrieval.ragMeta.executionPath === 'full-context' ? 'MATERIAL_CONTEXT' : 'RETRIEVED_MATERIAL_CHUNKS';
+  const fullPrompt = `${contextHeader}:\n${retrieval.promptContext}\n\nTASK:\n${taskPrompt}\nLanguage: ${params.locale === 'en' ? 'English' : 'Bahasa Indonesia'}. No em dashes, no emojis.`;
   const result = await callTextWithFallback({
     prompt: fullPrompt,
     geminiModelId: params.modelId,
@@ -1722,6 +1795,7 @@ export async function runMaterialAi(params: {
     mode: 'live',
     modelUsed: result.modelUsed,
     tokenUsage: resolveTokenUsage(result.usage, fullPrompt, result.text),
+    ragMeta: retrieval.ragMeta,
   };
 }
 

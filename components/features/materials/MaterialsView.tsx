@@ -14,6 +14,7 @@ import {
 import { SimpleMarkdown } from '@/components/ui/SimpleMarkdown';
 import { useWorkspace } from '@/components/shell/WorkspaceProvider';
 import { useI18n } from '@/lib/i18n/context';
+import type { RagRetrievalMeta, RagRetrievalPreference } from '@/lib/types/domain';
 
 const ACCEPTED_TYPES =
   '.pdf,.ppt,.pptx,.doc,.docx,.odt,.odp,.xls,.xlsx,.rtf,.txt,.md,.csv,.json,.html,.htm,.xml,image/*';
@@ -27,6 +28,8 @@ export function MaterialsView() {
   const [question, setQuestion] = useState('');
   const [answer, setAnswer] = useState('');
   const [lastTokens, setLastTokens] = useState<{ inputTokens: number; outputTokens: number; totalTokens: number } | null>(null);
+  const [lastRagMeta, setLastRagMeta] = useState<RagRetrievalMeta | null>(null);
+  const [retrievalPref, setRetrievalPref] = useState<RagRetrievalPreference>('auto');
   const [busy, setBusy] = useState(false);
 
   const [addOpen, setAddOpen] = useState(false);
@@ -59,6 +62,7 @@ export function MaterialsView() {
   const handleRunAi = async (mode: 'summarize' | 'question' | 'generate_sessions') => {
     const targets = selectedId === 'ALL' ? filtered : materials.filter((m) => m.id === selectedId);
     if (!targets.length) return;
+    const selectedSingle = selectedId !== 'ALL' ? targets[0] : null;
     setBusy(true);
     try {
       const res = await fetch('/api/ai/materials', {
@@ -71,12 +75,17 @@ export function MaterialsView() {
           locale,
           planId: user.plan,
           aliasId: user.aliasId,
+          semesterId: activeSemester.id,
+          courseCode: courseFilter !== 'ALL' ? courseFilter : undefined,
+          filename: selectedSingle?.filename,
+          retrievalPreference: retrievalPref,
         }),
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || t.common.errorGeneric);
       setAnswer(json.answer);
       setLastTokens(json.tokenUsage || null);
+      setLastRagMeta(json.ragMeta || null);
       const addIn = Math.max(0, Number(json.tokenUsage?.inputTokens || 0));
       const addOut = Math.max(0, Number(json.tokenUsage?.outputTokens || 0));
       const addTotal = Math.max(0, Number(json.tokenUsage?.totalTokens || addIn + addOut));
@@ -271,6 +280,36 @@ export function MaterialsView() {
             </div>
 
             <div className="space-y-2">
+              <div
+                className="inline-flex p-0.5 rounded-[8px] gap-0.5 flex-wrap"
+                style={{ backgroundColor: 'var(--bg-subtle)' }}
+                role="group"
+                aria-label={t.materials.ragModeLabel}
+              >
+                {(
+                  [
+                    { id: 'auto', label: t.materials.ragModeAuto },
+                    { id: 'full-context', label: t.materials.ragModeFull },
+                    { id: 'vector-rag', label: t.materials.ragModeVector },
+                  ] as const
+                ).map((opt) => {
+                  const active = retrievalPref === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setRetrievalPref(opt.id)}
+                      className="px-2.5 py-1 rounded-[6px] text-[11.5px] font-medium transition-colors"
+                      style={{
+                        backgroundColor: active ? 'var(--bg-surface)' : 'transparent',
+                        color: active ? 'var(--ink-primary)' : 'var(--ink-secondary)',
+                      }}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
               <TextField
                 id="mat-q"
                 placeholder={t.materials.questionPlaceholder}
@@ -292,10 +331,82 @@ export function MaterialsView() {
 
             {answer && (
               <div
-                className="p-4 rounded-[8px] space-y-2"
+                className="p-4 rounded-[8px] space-y-3"
                 style={{ backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-hairline)' }}
               >
+                {lastRagMeta && (
+                  <div
+                    className="flex flex-wrap items-center justify-between gap-2 pb-2.5 text-[11.5px]"
+                    style={{ borderBottom: '1px solid var(--border-hairline)', color: 'var(--ink-secondary)' }}
+                  >
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <Badge tone={lastRagMeta.executionPath === 'pgvector' ? 'jade' : 'neutral'}>
+                        {t.materials.ragHybridPrefix}{' '}
+                        {lastRagMeta.executionPath === 'pgvector'
+                          ? t.materials.ragBadgePgvector
+                          : lastRagMeta.executionPath === 'vector-memory'
+                            ? t.materials.ragBadgeVectorMem
+                            : lastRagMeta.executionPath === 'full-context'
+                              ? t.materials.ragBadgeFullContext
+                              : t.materials.ragBadgeLexical}
+                      </Badge>
+                      {lastRagMeta.reason === 'summary_full_context' && (
+                        <span style={{ color: 'var(--ink-muted)' }}>{t.materials.ragReasonSummary}</span>
+                      )}
+                      {lastRagMeta.reason === 'below_threshold' && (
+                        <span style={{ color: 'var(--ink-muted)' }}>{t.materials.ragReasonSmall}</span>
+                      )}
+                      {lastRagMeta.reason === 'large_corpus_rag' && (
+                        <span style={{ color: 'var(--ink-muted)' }}>{t.materials.ragReasonLarge}</span>
+                      )}
+                      {lastRagMeta.chunksRetrieved > 0 && (
+                        <span className="font-mono-data tabular-nums">
+                          {lastRagMeta.chunksRetrieved}/{lastRagMeta.totalChunksScanned} {t.materials.ragChunksUnit}
+                        </span>
+                      )}
+                    </div>
+                    {lastRagMeta.sourceChars > 0 && lastRagMeta.sentChars > 0 && lastRagMeta.sentChars < lastRagMeta.sourceChars && (
+                      <span className="font-mono-data tabular-nums" style={{ color: 'var(--accent-jade-ink)' }}>
+                        -{Math.round((1 - lastRagMeta.sentChars / lastRagMeta.sourceChars) * 100)}% {t.materials.ragCharsSaved}
+                      </span>
+                    )}
+                  </div>
+                )}
+
                 <SimpleMarkdown text={answer} />
+
+                {lastRagMeta && lastRagMeta.citations.length > 0 && (
+                  <div
+                    className="pt-2.5 space-y-1.5"
+                    style={{ borderTop: '1px solid var(--border-hairline)' }}
+                  >
+                    <div className="text-[11.5px] font-medium" style={{ color: 'var(--ink-secondary)' }}>
+                      {t.materials.ragCitationsTitle}
+                    </div>
+                    <div className="space-y-1.5">
+                      {lastRagMeta.citations.map((cit) => (
+                        <div
+                          key={`${cit.ref}-${cit.filename}-${cit.chunkIndex}`}
+                          className="rounded-[6px] px-2.5 py-2 text-[11.5px] space-y-0.5"
+                          style={{ backgroundColor: 'var(--bg-canvas)', border: '1px solid var(--border-hairline)' }}
+                        >
+                          <div className="flex items-center justify-between gap-2 font-mono-data">
+                            <span className="font-semibold truncate" style={{ color: 'var(--ink-primary)' }}>
+                              [{cit.ref}] {cit.course_code} | {cit.filename} (#{cit.chunkIndex + 1})
+                            </span>
+                            <span className="shrink-0 tabular-nums" style={{ color: 'var(--ink-muted)' }}>
+                              {Math.round(cit.similarity * 100)}%
+                            </span>
+                          </div>
+                          <p className="truncate" style={{ color: 'var(--ink-secondary)' }}>
+                            {cit.excerpt}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 {lastTokens && lastTokens.totalTokens > 0 && (
                   <div className="pt-2 text-[11px] font-mono-data tabular-nums" style={{ color: 'var(--ink-muted)', borderTop: '1px solid var(--border-hairline)' }}>
                     +{lastTokens.totalTokens.toLocaleString(locale === 'en' ? 'en-US' : 'id-ID')} tok (In {lastTokens.inputTokens} | Out {lastTokens.outputTokens})

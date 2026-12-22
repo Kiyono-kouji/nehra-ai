@@ -1,6 +1,6 @@
 import 'server-only';
 import { cookies } from 'next/headers';
-import { getServiceStatus, isSupabaseConfigured } from '@/lib/config/env';
+import { isSupabaseConfigured, getServiceStatus } from '@/lib/config/env';
 import { getPlanDefinition, isPaidPlanActive, PLAN_DEFINITIONS } from '@/lib/config/plans';
 import { computeUnitEconomics, DEFAULT_ECONOMICS_INPUTS } from '@/lib/domain/economics';
 import { ISO_DATE_RE, normalizeDayOfWeek } from '@/lib/domain/time';
@@ -13,6 +13,7 @@ import type {
   UserProfile,
   UserRole,
 } from '@/lib/types/domain';
+import { indexSemesterMaterialsForRag } from '@/lib/ai/rag-engine';
 import { createSupabaseAdminClient, createSupabaseServerClient } from './server';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -746,6 +747,15 @@ export async function saveSemesterToSupabase(
 
   if (insertTasks.length) {
     await Promise.all(insertTasks);
+  }
+
+  if (keySet.has('materials')) {
+    await indexSemesterMaterialsForRag(
+      userId,
+      semId,
+      semester.data.materials,
+      semester.data.user?.user_id || 'STUDENT_001'
+    );
   }
 
   return { ok: true };
