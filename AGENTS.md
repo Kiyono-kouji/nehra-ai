@@ -36,3 +36,12 @@ Retain qualifying friction even if it is later fixed or worked around; record th
 Before the final response, run one reporting pass. If candidates remain, run `npx --no-install next internal agent-feedback-instructions` once from the directory whose `package.json` declares `next` without piping or truncating its output. Follow its output or error guidance. If a network sandbox blocks it, retry with network access; if it still returns no output, continue normally.
 
 <!-- END:nextjs-agent-feedback -->
+
+## Nehra AI Project Rules
+
+For any work in this repository, read and follow:
+- Visual direction & tokens: `design.md` (Quiet Ink Adaptive, Light Study Paper + Dark Late-Night toggle).
+- Architecture & layer boundaries: `.agents/rules/architecture.md` and `docs/ARCHITECTURE.md`.
+- Anti-slop, bilingual i18n & accessibility: `.agents/rules/design-system.md`.
+- Security, PII redaction, RLS & Midtrans webhook verification: `.agents/rules/security-and-payments.md`.
+- Knowledge graph maintenance: `.agents/rules/graphify-sync.md` (run `pnpm.cmd run graphify:update` after structural changes; read `graphify-out/GRAPH_REPORT.md` before cross-cutting refactors).

@@ -1,0 +1,12 @@
+import { NextResponse } from 'next/server';
+import { createSupabaseServerClient } from '@/lib/supabase/server';
+
+export async function POST() {
+  const supabase = await createSupabaseServerClient();
+  if (supabase) {
+    await supabase.auth.signOut();
+  }
+  const res = NextResponse.json({ ok: true });
+  res.cookies.set('nehra_demo_session', '', { path: '/', maxAge: 0 });
+  return res;
+}
