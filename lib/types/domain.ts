@@ -171,6 +171,30 @@ export interface MaterialItem {
   content: string;
 }
 
+export type RagStrategyMode = 'full-rag' | 'hybrid-rag';
+export type RagExecutionPath = 'pgvector' | 'vector-memory' | 'lexical-fallback' | 'full-context';
+export type RagRetrievalPreference = 'auto' | 'full-context' | 'vector-rag';
+
+export interface RagCitation {
+  ref: string;
+  course_code: string;
+  filename: string;
+  chunkIndex: number;
+  similarity: number;
+  excerpt: string;
+}
+
+export interface RagRetrievalMeta {
+  strategy: RagStrategyMode;
+  executionPath: RagExecutionPath;
+  reason?: 'below_threshold' | 'summary_full_context' | 'large_corpus_rag' | 'manual_override' | 'always_rag';
+  chunksRetrieved: number;
+  totalChunksScanned: number;
+  sourceChars: number;
+  sentChars: number;
+  citations: RagCitation[];
+}
+
 export interface StudyLocationItem {
   id: string;
   label: string;

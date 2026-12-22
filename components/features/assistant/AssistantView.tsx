@@ -204,6 +204,7 @@ export function AssistantView() {
           memories: activeSemester.memories,
           learnedRules: activeSemester.learnedRules,
           pastSummary,
+          semesterId: activeSemester.id,
         }),
       });
       const json = await res.json();

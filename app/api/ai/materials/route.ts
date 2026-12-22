@@ -17,6 +17,9 @@ const MaterialRequestSchema = z.object({
   locale: z.enum(['id', 'en']).optional().default('id'),
   planId: z.enum(['free', 'pro', 'semester']).optional().default('free'),
   aliasId: z.string().optional().default('STUDENT_001'),
+  semesterId: z.string().optional(),
+  courseCode: z.string().optional(),
+  filename: z.string().optional(),
 });
 
 export async function POST(request: Request) {
@@ -57,6 +60,10 @@ export async function POST(request: Request) {
       locale: parsed.data.locale,
       modelId: plan.aiModel,
       aliasId: parsed.data.aliasId,
+      userId: supaUser?.id,
+      semesterId: parsed.data.semesterId,
+      courseCode: parsed.data.courseCode,
+      filename: parsed.data.filename,
     });
 
     if (supaUser) {
